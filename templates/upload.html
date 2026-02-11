@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>IA Hospital - Escáner Samuel Chenoweth</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+    <style>
+        body { background: #f8fafc; font-family: ui-sans-serif, system-ui; }
+        .glass-card { background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(10px); border-radius: 24px; border: 1px solid #e2e8f0; }
+    </style>
+</head>
+<body class="p-6">
+    <nav class="max-w-6xl mx-auto flex justify-between items-center mb-8 glass-card p-4 shadow-sm">
+        <div class="flex items-center gap-2 font-black text-blue-600">
+            <span class="bg-blue-600 text-white px-2 py-1 rounded-lg">IA</span> HOSPITAL CENTRAL
+        </div>
+        <div class="flex items-center gap-4">
+            <span class="text-sm font-bold text-slate-500 italic">Dr. Samuel Chenoweth Valdes</span>
+            <a href="/logout" class="bg-red-50 text-red-600 px-4 py-2 rounded-xl text-xs font-bold hover:bg-red-600 hover:text-white transition-all">CERRAR SESIÓN</a>
+        </div>
+    </nav>
+
+    <main class="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div class="glass-card p-8 shadow-xl">
+            <div class="flex justify-between items-center mb-6">
+                <h2 class="text-xl font-bold text-slate-800">Cargar Radiografía</h2>
+                <button onclick="resetScanner()" class="text-xs font-bold text-red-500 hover:text-red-700 uppercase tracking-widest">✕ Quitar Imagen</button>
+            </div>
+            
+            <div class="flex gap-2 mb-6">
+                <button onclick="switchTab('cam')" id="tab-cam" class="flex-1 py-3 bg-blue-600 text-white rounded-xl font-bold transition-all">Cámara</button>
+                <button onclick="switchTab('file')" id="tab-file" class="flex-1 py-3 bg-slate-200 text-slate-600 rounded-xl font-bold transition-all">Archivo</button>
+            </div>
+
+            <div id="box-cam" class="aspect-square bg-slate-900 rounded-3xl overflow-hidden relative border-4 border-white shadow-inner">
+                <div id="webcam-container" class="w-full h-full"></div>
+            </div>
+
+            <div id="box-file" class="hidden aspect-square bg-slate-50 rounded-3xl border-4 border-dashed border-slate-200 flex flex-col items-center justify-center relative">
+                <input type="file" id="input-file" accept="image/*" class="hidden" onchange="loadPreview(event)">
+                <label for="input-file" id="label-file" class="cursor-pointer text-center p-10">
+                    <p class="text-4xl mb-2">📁</p>
+                    <p class="text-slate-400 font-bold uppercase text-xs tracking-widest">Seleccionar Archivo</p>
+                </label>
+                <img id="preview-img" class="hidden w-full h-full object-contain rounded-2xl">
+            </div>
+
+            <button id="btn-main" onclick="startApp()" class="w-full mt-6 bg-blue-600 text-white py-4 rounded-2xl font-black text-lg hover:bg-blue-700 transition-all shadow-lg">
+                INICIAR ESCÁNER
+            </button>
+        </div>
+
+        <div class="glass-card p-8 shadow-xl flex flex-col justify-between">
+            <div>
+                <h2 class="text-xl font-bold mb-6 text-slate-800 tracking-tight">Análisis Predictivo</h2>
+                <div id="label-container" class="space-y-6">
+                    <p class="text-slate-400 italic text-center py-20">Esperando imagen...</p>
+                </div>
+            </div>
+            <button onclick="window.location.href='/results'" class="w-full text-center bg-slate-900 text-white py-4 rounded-2xl font-bold hover:bg-black transition-all shadow-lg">
+                GENERAR INFORME FINAL
+            </button>
+        </div>
+    </main>
+
+    <script>
+        const URL = "https://teachablemachine.withgoogle.com/models/6jR3Zer3N/";
+        let model, webcam, maxPredictions, activeTab = 'cam';
+
+        // Lógica para quitar imagen y resetear
+        function resetScanner() {
+            // Resetear inputs y previsualización
+            document.getElementById('input-file').value = "";
+            const img = document.getElementById('preview-img');
+            img.src = "";
+            img.classList.add('hidden');
+            document.getElementById('label-file').classList.remove('hidden');
+            
+            // Limpiar resultados
+            document.getElementById('label-container').innerHTML = '<p class="text-slate-400 italic text-center py-20">Esperando imagen...</p>';
+            localStorage.removeItem('veredicto');
+            localStorage.removeItem('confianza');
+
+            // Detener cámara si está activa
+            if(webcam) {
+                webcam.stop();
+                document.getElementById("webcam-container").innerHTML = "";
+            }
+        }
+
+        async function startApp() {
+            model = await tmImage.load(URL + "model.json", URL + "metadata.json");
+            maxPredictions = model.getTotalClasses();
+            webcam = new tmImage.Webcam(400, 400, true);
+            await webcam.setup();
+            await webcam.play();
+            document.getElementById("webcam-container").appendChild(webcam.canvas);
+            window.requestAnimationFrame(loop);
+        }
+
+        async function loop() {
+            if (activeTab === 'cam' && webcam && webcam.canvas) {
+                webcam.update();
+                await predict(webcam.canvas);
+                setTimeout(() => window.requestAnimationFrame(loop), 100);
+            }
+        }
+
+        function switchTab(t) {
+            activeTab = t;
+            document.getElementById('box-cam').classList.toggle('hidden', t === 'file');
+            document.getElementById('box-file').classList.toggle('hidden', t === 'cam');
+            document.getElementById('btn-main').innerText = (t === 'cam') ? "INICIAR ESCÁNER" : "ANALIZAR RADIOGRAFÍA";
+            document.getElementById('btn-main').onclick = (t === 'cam') ? startApp : predictFile;
+        }
+
+        function loadPreview(e) {
+            const reader = new FileReader();
+            reader.onload = () => {
+                const img = document.getElementById('preview-img');
+                img.src = reader.result;
+                img.classList.remove('hidden');
+                document.getElementById('label-file').classList.add('hidden');
+            };
+            reader.readAsDataURL(e.target.files[0]);
+        }
+
+        async function predictFile() {
+            if (!model) model = await tmImage.load(URL + "model.json", URL + "metadata.json");
+            const img = document.getElementById('preview-img');
+            if (img.src && img.src !== window.location.href) await predict(img);
+        }
+
+        async function predict(source) {
+            const prediction = await model.predict(source);
+            let topProb = 0; let topName = "";
+            let html = "";
+
+            for (let i = 0; i < prediction.length; i++) {
+                const p = prediction[i].probability;
+                const n = prediction[i].className;
+                if (p > topProb) { topProb = p; topName = n; }
+                const isF = n.toLowerCase().includes("fractura") && !n.toLowerCase().includes("sin");
+                const color = isF ? "bg-red-500" : "bg-emerald-500";
+                html += `<div class="mb-4">
+                    <div class="flex justify-between text-[10px] font-black uppercase text-slate-500 mb-1">
+                        <span>${n}</span><span>${(p * 100).toFixed(0)}%</span>
+                    </div>
+                    <div class="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                        <div class="${color} h-full transition-all duration-300" style="width: ${p * 100}%"></div>
+                    </div>
+                </div>`;
+            }
+
+            const finalF = topName.toLowerCase().includes("fractura") && !topName.toLowerCase().includes("sin");
+            localStorage.setItem('veredicto', finalF ? "FRACTURA DETECTADA" : "SIN FRACTURA (SANO)");
+            localStorage.setItem('confianza', (topProb * 100).toFixed(0) + "%");
+
+            const alertHtml = `<div class="p-6 rounded-3xl border-2 mb-6 text-center ${finalF ? 'bg-red-50 border-red-200 text-red-600' : 'bg-emerald-50 border-emerald-200 text-emerald-600'}">
+                <h2 class="text-3xl font-black">${finalF ? '🚨 FRACTURA' : '✅ SANO'}</h2>
+            </div>${html}`;
+            document.getElementById("label-container").innerHTML = alertHtml;
+        }
+    </script>
+</body>
+</html>
